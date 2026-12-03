@@ -381,10 +381,32 @@ window from platform-collected 15-minute digest deltas (no live source connectio
 - **Read `coverage` first, and drill into blind spots with `sql-trends-coverage`.** Instances in
   `unavailable` (disabled `performance_schema`, missing `pg_stat_statements`, privilege denial,
   or source timeout) or `unsupported` (agentless without credentials, unsupported engine) never
-  produce regressions.
+  produce regressions. On `v3.172+`, `sql-trends-coverage` returns `remediation_groups` grouped by
+  `(reason_code, engine)` (filterable via `--reason-code`): **always read `requires_restart`** before
+  recommending remediation — turning on `performance_schema` or `pg_stat_statements` requires a
+  maintenance-window restart and must never be suggested as an online hot change.
 - **Cold-start and `warming_up` instances have no baseline yet.** During the first 24 hours of
   collection (`baseline_calls = 0`), `only_regressions=true` returns an empty list even for slow
   queries; pass `--include-stable` or use `sql-digests` to inspect current high-latency digests.
+- **Per-digest AI diagnosis and knowledge remain platform-only (`v3.172+`).** `sql-digest-diagnoses`
+  and `sql-digest-knowledge` read persisted snapshots and linked knowledge/incidents; pass
+  `--no-semantic` when checking direct links without vector recall.
+
+## Oracle AWR reports (`awr-reports` / `awr-report`, `v3.171+`)
+
+- **Body access requires `awr_read` category permission.** A 403 does not imply no reports exist.
+- **Distinguish `parse_status=partial` and check `source_tz`.** Partial reports carry extracted
+  sections but warn that missing tables can skew deltas; timestamps rendered against AWR snapshots
+  depend on the report's declared `source_tz` rather than assuming UTC.
+
+## Inspection reports and Alert AI queue (`v3.172+`)
+
+- **Inspection body access requires `inspection` category permission.** When AI narration fails, a
+  report may degrade to `facts_only` while retaining exact platform metrics; read `pushed_at` and
+  `push_error` rather than inferring delivery from `status=done`.
+- **In `alert-ai-jobs`, `skipped` is not a failure.** Alerts skipped due to no matching policy or
+  already-resolved state transition leave `status=skipped`; inspect `status=dead_letter` (or
+  `failed`) for exhausted queue backlog requiring intervention.
 
 ## Freshness before conclusions
 

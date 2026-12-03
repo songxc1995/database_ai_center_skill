@@ -21,11 +21,13 @@ from typing import Any
 # dba_client package is installed with the skill directory.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from dba_client import alerts as _alerts
+from dba_client import awr as _awr
 from dba_client import backups as _backups
 from dba_client import core as _core
 from dba_client import cost as _cost
 from dba_client import diagnostics as _diagnostics
 from dba_client import elk as _elk
+from dba_client import inspection as _inspection
 from dba_client import inventory as _inventory
 from dba_client import knowledge as _knowledge
 from dba_client import metadata as _metadata
@@ -1627,6 +1629,46 @@ def cmd_sql_trends_coverage(args: argparse.Namespace) -> Any:
     return _sql_trends.cmd_sql_trends_coverage(args, globals())
 
 
+def cmd_sql_digest_diagnoses(args: argparse.Namespace) -> Any:
+    return _sql_trends.cmd_sql_digest_diagnoses(args, globals())
+
+
+def cmd_sql_digest_knowledge(args: argparse.Namespace) -> Any:
+    return _sql_trends.cmd_sql_digest_knowledge(args, globals())
+
+
+def cmd_awr_reports(args: argparse.Namespace) -> Any:
+    return _awr.cmd_awr_reports(args, globals())
+
+
+def cmd_awr_report(args: argparse.Namespace) -> Any:
+    return _awr.cmd_awr_report(args, globals())
+
+
+def cmd_awr_compare(args: argparse.Namespace) -> Any:
+    return _awr.cmd_awr_compare(args, globals())
+
+
+def cmd_awr_diagnoses(args: argparse.Namespace) -> Any:
+    return _awr.cmd_awr_diagnoses(args, globals())
+
+
+def cmd_inspection_reports(args: argparse.Namespace) -> Any:
+    return _inspection.cmd_inspection_reports(args, globals())
+
+
+def cmd_inspection_report(args: argparse.Namespace) -> Any:
+    return _inspection.cmd_inspection_report(args, globals())
+
+
+def cmd_inspection_schedule(args: argparse.Namespace) -> Any:
+    return _inspection.cmd_inspection_schedule(args, globals())
+
+
+def cmd_alert_ai_jobs(args: argparse.Namespace) -> Any:
+    return _alerts.cmd_alert_ai_jobs(args, globals())
+
+
 def cmd_silence_report(args: argparse.Namespace) -> Any:
     return _alerts.cmd_silence_report(args, globals())
 
@@ -2048,6 +2090,14 @@ def _add_sql_trends_commands(sub) -> None:
     return _sql_trends._add_sql_trends_commands(sub, globals())
 
 
+def _add_awr_commands(sub) -> None:
+    return _awr._add_awr_commands(sub, globals())
+
+
+def _add_inspection_commands(sub) -> None:
+    return _inspection._add_inspection_commands(sub, globals())
+
+
 def build_parser() -> argparse.ArgumentParser:
     """命令定义按域分在 _add_*_commands 里。
 
@@ -2067,6 +2117,8 @@ def build_parser() -> argparse.ArgumentParser:
     _add_diagnostic_commands(sub)
     _add_capacity_commands(sub)
     _add_sql_trends_commands(sub)
+    _add_awr_commands(sub)
+    _add_inspection_commands(sub)
     _add_knowledge_commands(sub)
     _add_elk_commands(sub)
     _add_cost_commands(sub)

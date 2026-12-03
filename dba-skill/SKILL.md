@@ -186,6 +186,17 @@ python scripts/dba_api_client.py cloud-rightsizing --window-days 30 --vendor hua
 python scripts/dba_api_client.py cloud-monitoring-coverage --vendor aliyun --missing-only --all
 python scripts/dba_api_client.py cloud-cost-history
 python scripts/dba_api_client.py backups --instance-id 12
+python scripts/dba_api_client.py sql-trends-coverage --reason-code performance_schema_disabled
+python scripts/dba_api_client.py sql-digest-diagnoses --instance-id 12 --digest-id abcdef123456
+python scripts/dba_api_client.py sql-digest-knowledge --instance-id 12 --digest-id abcdef123456
+python scripts/dba_api_client.py awr-reports --instance-id 12 --limit 20
+python scripts/dba_api_client.py awr-report --report-id 7 --section top-sql
+python scripts/dba_api_client.py awr-compare --base-id 6 --target-id 7
+python scripts/dba_api_client.py awr-diagnoses --report-id 7
+python scripts/dba_api_client.py inspection-schedule
+python scripts/dba_api_client.py inspection-reports --limit 10
+python scripts/dba_api_client.py inspection-report --report-id 5
+python scripts/dba_api_client.py alert-ai-jobs --status dead_letter
 ```
 
 The helper prints JSON to stdout. It prints structured JSON errors to stderr and never prints the API key.
@@ -347,7 +358,9 @@ The commands above (`resolve`, `context`, `alert-evidence`, `alerts`, `classific
 `inventory-summary`, `databases-search`, `databases-unused`, `ownership-scope`,
 `directory-options`, `freshness`, `sweeps`, `timeline`, `diagnostics-catalog`, `diagnostics-run`,
 `probe-catalog`, `probe-run`, `prometheus-query`, `elk-status`, `elk-coverage`, `elk-search`,
-`capacity-forecast`, `capacity-forecast-series`, `sql-regressions`, `sql-digests`, `sql-digest-series`, `sql-trends-coverage`,
+`capacity-forecast`, `capacity-forecast-series`, `sql-regressions`, `sql-digests`, `sql-digest-series`, `sql-trends-coverage`, `sql-digest-diagnoses`, `sql-digest-knowledge`,
+`awr-reports`, `awr-report`, `awr-compare`, `awr-diagnoses`,
+`inspection-reports`, `inspection-report`, `inspection-schedule`, `alert-ai-jobs`,
 `cloud-monitoring-coverage`, `cloud-rightsizing`, `cloud-savings-realized`,
 `cloud-cost-history`, `business-inference-evidence`, `backups`) are the **analysis core group** — the high-value read endpoints
 you should reach for first. They cover most alert, ownership, inventory, and live-evidence
@@ -393,13 +406,23 @@ What follows is only the **command → endpoint** mapping, which discovery genui
 | `alerts` | `GET /dba/alerts` |
 | `alerts-list` | `GET /alerts` (compat path) |
 | `alert-evidence` | `GET /dba/alerts/{alert_id}/evidence` |
+| `alert-ai-jobs` | `GET /operations/alert-ai-jobs` (`v3.172+`) — persisted Alert AI queue jobs and `dead_letter` inspection |
 | `silence-report` | `GET /dba/instances/{instance_id}/silence-report` |
 | `capacity-forecast` | `GET /dba/capacity/forecast` (3.167+ 置顶 ≥90% 高水位风险与置信度; 3.168+ 附带云盘自动扩展 `storage_auto_expand` 保护/触顶状态) |
 | `capacity-forecast-series` | `GET /dba/capacity/forecast/series` (3.166+) — 日峰值与 Theil-Sen 外推轨迹 |
 | `sql-regressions` | `GET /dba/sql-trends/regressions` (3.165+; 3.167+ 默认过滤系统 SQL 与 <4 桶未成熟基线，可用 `--include-system-sql` / `--min-baseline-samples` 覆盖) — SQL 摘要耗时退化对比 |
 | `sql-digests` | `GET /dba/sql-trends/instances/{instance_id}/digests` (3.165+) — 单实例 Top SQL 摘要 |
 | `sql-digest-series` | `GET /dba/sql-trends/instances/{instance_id}/digests/{digest_id}/series` (3.165+) — 15m 分桶趋势 |
-| `sql-trends-coverage` | `GET /dba/sql-trends/coverage` (3.166+) — 全舰队 SQL 采集覆盖 5 态与不可用原因 |
+| `sql-trends-coverage` | `GET /dba/sql-trends/coverage` (3.166+; `3.172+` 支持 `--reason-code` 与 `remediation_groups` 整改分组) — 全舰队 SQL 采集覆盖 5 态与不可用原因 |
+| `sql-digest-diagnoses` | `GET /dba/sql-trends/instances/{instance_id}/digests/{digest_id}/diagnoses` (`v3.172+`) — SQL 摘要历史 AI 根因诊断 |
+| `sql-digest-knowledge` | `GET /dba/sql-trends/instances/{instance_id}/digests/{digest_id}/related-knowledge` (`v3.172+`) — SQL 摘要关联 Runbook 与相似案例 |
+| `awr-reports` | `GET /awr/reports` (`v3.171+`) — Oracle AWR 报告列表（需 `awr_read` 许可） |
+| `awr-report` | `GET /awr/reports/{report_id}[/{section}]` (`v3.171+`) — AWR 报告详情或指定分区切片 |
+| `awr-compare` | `GET /awr/reports/compare` (`v3.171+`) — 两份 Oracle AWR 报告对比 |
+| `awr-diagnoses` | `GET /awr/reports/{report_id}/diagnoses` (`v3.171+`) — AWR 报告 AI 诊断历史 |
+| `inspection-reports` | `GET /reports/inspection` — 巡检报告列表（`v3.172+` 含 `trigger_source` / `push_error`，需 `inspection` 许可） |
+| `inspection-report` | `GET /reports/inspection/{report_id}` — 单份巡检报告全文与平台事实表 |
+| `inspection-schedule` | `GET /reports/inspection/schedule` (`v3.172+`) — 每周定时巡检配置、绑定渠道与下次运行时间 |
 | `backups` | `GET /instances/{instance_id}/backups` |
 | `backups-coverage` | `GET /dba/backups/coverage` |
 | `classification` | `GET /instances/classification` |
@@ -435,7 +458,7 @@ runtime crash (`'str' object has no attribute 'get'`), so branch on what is pres
 assuming `items`. Note `probe-catalog` keys its entries by `probe`, not `name` or `id`.
 
 Frequently useful paths that have **no** helper — reach them with `get`:
-`/dba/fleet/metric-names` (metric vocabulary), `/dba/fleet/metrics` (one metric across the fleet), `/dba/fleet/health` (fleet health scores), `/observability/main-chain` (is collection→alerting→AI flowing), `/observability/version` (which release is answering — the only way to tell whether this document is stale), `/ai/observability` (is AI analysis succeeding), `/ai/rag/status` (is knowledge retrieval available), `/data-quality` (fleet-wide metric trustworthiness, paged: read `total` and `truncated`), `/clusters` (cluster membership — the direct way to find which primary a standby belongs to), `/ai/diagnosis-quality` (AI diagnosis accuracy), `/reports/inspection` (inspection reports), `/cloud-rds/downsizing-plans` (plans already acted on, not just candidates), `/alert-silences` and `/log-alert-rules` (silences and log-alert rules).
+`/dba/fleet/metric-names` (metric vocabulary), `/dba/fleet/metrics` (one metric across the fleet), `/dba/fleet/health` (fleet health scores), `/observability/main-chain` (is collection→alerting→AI flowing), `/observability/version` (which release is answering — the only way to tell whether this document is stale), `/ai/observability` (is AI analysis succeeding), `/ai/rag/status` (is knowledge retrieval available), `/data-quality` (fleet-wide metric trustworthiness, paged: read `total` and `truncated`), `/clusters` (cluster membership — the direct way to find which primary a standby belongs to), `/ai/diagnosis-quality` (AI diagnosis accuracy), `/cloud-rds/downsizing-plans` (plans already acted on, not just candidates), `/alert-silences` and `/log-alert-rules` (silences and log-alert rules).
 
 ### Getting to a conclusion, not just to the data
 

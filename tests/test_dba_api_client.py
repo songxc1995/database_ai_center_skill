@@ -1093,6 +1093,7 @@ class DbaApiClientTest(unittest.TestCase):
             "sql-trends-coverage",
             "--instance-type", "postgres",
             "--status", "unavailable",
+            "--reason-code", "pg_stat_statements_unavailable",
             "--search", "stat",
             "--limit", "50",
             "--offset", "10",
@@ -1102,9 +1103,177 @@ class DbaApiClientTest(unittest.TestCase):
         self.assertEqual(req["path"], "/api/v2/dba/sql-trends/coverage")
         self.assertEqual(req["query"]["instance_type"], ["postgres"])
         self.assertEqual(req["query"]["status"], ["unavailable"])
+        self.assertEqual(req["query"]["reason_code"], ["pg_stat_statements_unavailable"])
         self.assertEqual(req["query"]["search"], ["stat"])
         self.assertEqual(req["query"]["limit"], ["50"])
         self.assertEqual(req["query"]["offset"], ["10"])
+
+    def test_sql_digest_diagnoses_and_knowledge_forward_params_fanout_and_reject_traversal(self):
+        diag = self.run_client(
+            "sql-digest-diagnoses", "--instance-id", "5", "--digest-id", "abc+1", "--limit", "5"
+        )
+        self.assertEqual(diag.returncode, 0, diag.stderr)
+        req0 = RecordingHandler.requests[0]
+        self.assertEqual(req0["path"], "/api/v2/dba/sql-trends/instances/5/digests/abc%2B1/diagnoses")
+        self.assertEqual(req0["query"]["limit"], ["5"])
+
+        knw = self.run_client(
+            "sql-digest-knowledge",
+            "--instance-id", "5",
+            "--digest-id", "abc+1",
+            "--limit", "4",
+            "--no-semantic",
+        )
+        self.assertEqual(knw.returncode, 0, knw.stderr)
+        req1 = RecordingHandler.requests[1]
+        self.assertEqual(req1["path"], "/api/v2/dba/sql-trends/instances/5/digests/abc%2B1/related-knowledge")
+        self.assertEqual(req1["query"]["limit"], ["4"])
+        self.assertEqual(req1["query"]["include_semantic"], ["false"])
+
+        batch = self.run_client(
+            "sql-digest-knowledge", "--instance-ids", "1,2", "--digest-id", "d-1"
+        )
+        self.assertEqual(batch.returncode, 0, batch.stderr)
+        batch_out = json.loads(batch.stdout)
+        self.assertEqual(batch_out["requested"], [1, 2])
+        self.assertEqual(batch_out["returned"], 2)
+
+        for cmd in ("sql-digest-diagnoses", "sql-digest-knowledge"):
+            for bad in ("", "..", "../x", "a/b"):
+                res = self.run_client(cmd, "--instance-id", "5", "--digest-id", bad)
+                self.assertEqual(res.returncode, 2)
+                self.assertEqual(json.loads(res.stderr.strip())["error"], "invalid_digest_id")
+
+    def test_awr_commands_cover_list_detail_sections_compare_diagnoses_and_redaction(self):
+        RecordingHandler.responses["/api/v2/awr/reports?limit=2"] = (
+            200,
+            {
+                "items": [
+                    {"id": 10, "instance_id": 12, "parse_status": "ok", "password": "secret"},
+                    {"id": 9, "instance_id": 12, "parse_status": "ok", "password": "secret"},
+                ],
+                "total": 3,
+                "limit": 2,
+                "offset": 0,
+                "truncated": True,
+            },
+        )
+        RecordingHandler.responses["/api/v2/awr/reports?limit=2&offset=2"] = (
+            200,
+            {
+                "items": [{"id": 11, "instance_id": 12, "parse_status": "partial", "password": "secret"}],
+                "total": 3,
+                "limit": 2,
+                "offset": 2,
+                "truncated": False,
+            },
+        )
+        all_res = self.run_client("awr-reports", "--limit", "2", "--all", "--fields", "id,parse_status,password")
+        self.assertEqual(all_res.returncode, 0, all_res.stderr)
+        all_payload = json.loads(all_res.stdout)
+        self.assertTrue(all_payload["fetched_all"])
+        self.assertEqual(len(all_payload["items"]), 3)
+        self.assertEqual(all_payload["items"][0]["password"], "<redacted-by-dba-skill>")
+
+        filtered = self.run_client(
+            "awr-reports",
+            "--instance-id", "12",
+            "--dbid", "99",
+            "--parse-status", "partial",
+            "--from", "2026-12-01",
+            "--to", "2026-12-03",
+            "--limit", "20",
+            "--offset", "5",
+        )
+        self.assertEqual(filtered.returncode, 0, filtered.stderr)
+        freq = RecordingHandler.requests[-1]
+        self.assertEqual(freq["path"], "/api/v2/awr/reports")
+        self.assertEqual(freq["query"]["instance_id"], ["12"])
+        self.assertEqual(freq["query"]["dbid"], ["99"])
+        self.assertEqual(freq["query"]["parse_status"], ["partial"])
+        self.assertEqual(freq["query"]["from"], ["2026-12-01"])
+        self.assertEqual(freq["query"]["to"], ["2026-12-03"])
+        self.assertEqual(freq["query"]["limit"], ["20"])
+        self.assertEqual(freq["query"]["offset"], ["5"])
+
+        detail = self.run_client("awr-report", "--report-id", "7")
+        self.assertEqual(detail.returncode, 0, detail.stderr)
+        self.assertEqual(RecordingHandler.requests[-1]["path"], "/api/v2/awr/reports/7")
+
+        section = self.run_client("awr-report", "--report-id", "7", "--section", "top-sql")
+        self.assertEqual(section.returncode, 0, section.stderr)
+        self.assertEqual(RecordingHandler.requests[-1]["path"], "/api/v2/awr/reports/7/top-sql")
+
+        cmp_res = self.run_client("awr-compare", "--base-id", "6", "--target-id", "7")
+        self.assertEqual(cmp_res.returncode, 0, cmp_res.stderr)
+        creq = RecordingHandler.requests[-1]
+        self.assertEqual(creq["path"], "/api/v2/awr/reports/compare")
+        self.assertEqual(creq["query"]["base_id"], ["6"])
+        self.assertEqual(creq["query"]["target_id"], ["7"])
+
+        diag_res = self.run_client("awr-diagnoses", "--report-id", "7", "--limit", "10", "--offset", "2")
+        self.assertEqual(diag_res.returncode, 0, diag_res.stderr)
+        dreq = RecordingHandler.requests[-1]
+        self.assertEqual(dreq["path"], "/api/v2/awr/reports/7/diagnoses")
+        self.assertEqual(dreq["query"]["limit"], ["10"])
+        self.assertEqual(dreq["query"]["offset"], ["2"])
+
+    def test_inspection_commands_cover_schedule_list_all_and_detail(self):
+        sched = self.run_client("inspection-schedule")
+        self.assertEqual(sched.returncode, 0, sched.stderr)
+        self.assertEqual(RecordingHandler.requests[-1]["path"], "/api/v2/reports/inspection/schedule")
+
+        RecordingHandler.responses["/api/v2/reports/inspection?limit=1"] = (
+            200,
+            {"items": [{"id": 2, "status": "done"}], "total": 2, "limit": 1, "offset": 0, "truncated": True},
+        )
+        RecordingHandler.responses["/api/v2/reports/inspection?limit=1&offset=1"] = (
+            200,
+            {"items": [{"id": 1, "status": "facts_only"}], "total": 2, "limit": 1, "offset": 1, "truncated": False},
+        )
+        lst = self.run_client("inspection-reports", "--limit", "1", "--all", "--format", "table", "--fields", "id,status")
+        self.assertEqual(lst.returncode, 0, lst.stderr)
+        self.assertIn("facts_only", lst.stdout)
+
+        det = self.run_client("inspection-report", "--report-id", "5")
+        self.assertEqual(det.returncode, 0, det.stderr)
+        self.assertEqual(RecordingHandler.requests[-1]["path"], "/api/v2/reports/inspection/5")
+
+    def test_alert_ai_jobs_forwards_filters_pagination_and_validates_status(self):
+        bad = self.run_client("alert-ai-jobs", "--status", "bogus")
+        self.assertNotEqual(bad.returncode, 0)
+        self.assertEqual(RecordingHandler.requests, [])
+
+        RecordingHandler.responses["/api/v2/operations/alert-ai-jobs?status=dead_letter&alert_event_id=9&hours=48&limit=1&offset=0"] = (
+            200,
+            {
+                "items": [{"id": 101, "alert_event_id": 9, "status": "dead_letter", "attempts": 3}],
+                "total": 2,
+                "truncated": True,
+            },
+        )
+        RecordingHandler.responses["/api/v2/operations/alert-ai-jobs?status=dead_letter&alert_event_id=9&hours=48&limit=1&offset=1"] = (
+            200,
+            {
+                "items": [{"id": 100, "alert_event_id": 9, "status": "dead_letter", "attempts": 3}],
+                "total": 2,
+                "truncated": False,
+            },
+        )
+        res = self.run_client(
+            "alert-ai-jobs",
+            "--status", "dead_letter",
+            "--alert-event-id", "9",
+            "--hours", "48",
+            "--limit", "1",
+            "--all",
+            "--format", "table",
+            "--fields", "id,status",
+        )
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertIn("dead_letter", res.stdout)
+        self.assertIn("101", res.stdout)
+        self.assertIn("100", res.stdout)
 
 
 if __name__ == "__main__":

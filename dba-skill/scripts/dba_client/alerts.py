@@ -63,6 +63,24 @@ def cmd_alerts(args: argparse.Namespace, runtime: dict[str, Any]) -> Any:
     )
 
 
+_ALERT_AI_JOB_STATUSES = ("pending", "running", "succeeded", "skipped", "failed", "dead_letter")
+
+
+def cmd_alert_ai_jobs(args: argparse.Namespace, runtime: dict[str, Any]) -> Any:
+    """Read persisted Alert AI queue jobs and dead letters (v3.172+)."""
+    return runtime["_request"](
+        "GET",
+        "/operations/alert-ai-jobs",
+        params={
+            "status": args.status,
+            "alert_event_id": args.alert_event_id,
+            "hours": args.hours,
+            "limit": args.limit,
+            "offset": args.offset,
+        },
+    )
+
+
 def cmd_silence_report(args: argparse.Namespace, runtime: dict[str, Any]) -> Any:
     """Why one instance might not be alerting — all five mechanisms, active or not.
 
@@ -161,3 +179,14 @@ def _add_alert_commands(sub, runtime: dict[str, Any]) -> None:
         help="Comma-separated ids: run this for each and return one array. Every id lands in `items` or in `failed` — none is silently dropped.",
     )
     silr.set_defaults(func=runtime["cmd_silence_report"])
+
+    ajobs = sub.add_parser(
+        "alert-ai-jobs",
+        help="Inspect persisted Alert AI queue jobs and dead letters (v3.172+)",
+    )
+    ajobs.add_argument("--status", choices=list(_ALERT_AI_JOB_STATUSES))
+    ajobs.add_argument("--alert-event-id", type=runtime["_positive_int"])
+    ajobs.add_argument("--hours", type=runtime["_positive_int"], help="Lookback hours (server default 24)")
+    ajobs.add_argument("--limit", type=runtime["_positive_int"], default=100)
+    ajobs.add_argument("--offset", type=int, default=0)
+    ajobs.set_defaults(func=runtime["cmd_alert_ai_jobs"])
